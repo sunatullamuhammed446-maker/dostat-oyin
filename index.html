@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Достар ойыны</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14182b;color:#fff;font-family:system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+h1{margin:4px 0;text-align:center}
+input,button{font:inherit;border:0;border-radius:12px;padding:13px}
+input{width:100%;min-width:0}
+button{background:#ffc93c;color:#14182b;font-weight:700}
+button:disabled{opacity:.4}
+[hidden]{display:none!important}
+#lobby,#game{display:flex;flex-direction:column;gap:12px}
+#status{text-align:center;color:#b9c1e4;min-height:22px}
+#board{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#board button{aspect-ratio:1;font-size:44px;background:#262d4f;color:#fff;opacity:1;padding:0}
+#log{height:180px;overflow-y:auto;background:#1d2340;border-radius:12px;padding:10px;overflow-wrap:anywhere}
+#log div{margin-bottom:6px}
+form{display:flex;gap:8px}
+.soon{color:#8a93bd;text-align:center;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>🎮 Достар ойыны</h1>
+<div id="status"></div>
+<div id="lobby">
+ <input id="name" placeholder="Атың" maxlength="20" aria-label="Атың">
+ <button id="start">Бөлме ашу</button>
+</div>
+<div id="game" hidden>
+ <button id="share">Досыңа сілтеме көшіру</button>
+ <input id="link" readonly aria-label="Бөлме сілтемесі">
+ <div id="board"></div>
+ <button id="again" hidden>Қайта ойнау</button>
+ <div id="log" aria-live="polite"></div>
+ <form id="chat"><input id="text" placeholder="Хабарлама" maxlength="300" aria-label="Хабарлама"><button>Жіберу</button></form>
+</div>
+<p class="soon">Жақында: тоғызқұмалақ, мафия, UNO, карта</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const room=new URLSearchParams(location.search).get("r");
+const host=!room;
+let peer,conn,me="",other="Досың",board=Array(9).fill(""),turn="X";
+const mine=host?"X":"O";
+const LINES=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const winner=()=>{const l=LINES.find(([a,b,c])=>board[a]&&board[a]==board[b]&&board[a]==board[c]);return l?board[l[0]]:board.every(Boolean)?"тең":""};
+const status=t=>$("status").textContent=t;
+const send=m=>{if(conn&&conn.open)conn.send(m)};
+function say(who,text){const d=document.createElement("div"),b=document.createElement("b");b.textContent=who+": ";d.append(b,text);$("log").append(d);$("log").scrollTop=1e9}
+function render(){
+ const w=winner(),live=conn&&conn.open;
+ [...$("board").children].forEach((c,i)=>{c.textContent=board[i];c.disabled=!live||!!w||!!board[i]||turn!=mine});
+ $("again").hidden=!w||!live;
+ if(live)status(w?(w=="тең"?"Тең ойын!":w==mine?"Сен жеңдің! 🎉":other+" жеңді"):turn==mine?`Сенің кезегің (${mine})`:`${other} жүріп жатыр`);
+}
+function move(i,sym){if(!Number.isInteger(i)||i<0||i>8||board[i]||winner()||sym!=turn)return false;board[i]=sym;turn=sym=="X"?"O":"X";render();return true}
+function reset(){board=Array(9).fill("");turn="X";render()}
+for(let i=0;i<9;i++){const b=document.createElement("button");b.disabled=true;b.setAttribute("aria-label","Тор "+(i+1));b.onclick=()=>{if(move(i,mine))send({t:"move",i})};$("board").append(b)}
+function wire(c){
+ conn=c;
+ c.on("open",()=>{send({t:"hi",name:me});if(host)reset();render()});
+ c.on("data",m=>{
+  if(m.t=="hi"){other=String(m.name).slice(0,20);say("✅",other+" қосылды");render()}
+  if(m.t=="chat")say(other,String(m.text).slice(0,300));
+  if(m.t=="move")move(m.i,mine=="X"?"O":"X");
+  if(m.t=="again")reset();
+ });
+ c.on("close",()=>{conn=null;render();status(other+" шығып кетті")});
+}
+$("start").textContent=host?"Бөлме ашу":"Бөлмеге кіру";
+$("start").onclick=()=>{
+ me=$("name").value.trim();if(!me){status("Алдымен атыңды жаз");return}
+ if(!window.Peer){status("Байланыс қызметі жүктелмеді. Бетті жаңарт.");return}
+ $("start").disabled=true;status("Қосылып жатыр...");
+ peer=new Peer();
+ peer.on("open",id=>{
+  $("lobby").hidden=true;$("game").hidden=false;
+  const url=location.origin+location.pathname+"?r="+encodeURIComponent(host?id:room);
+  $("link").value=url;
+  if(host){status("Досыңды күтіп тұрмыз...");peer.on("connection",c=>{if(conn&&conn.open){c.on("open",()=>c.close());return}wire(c)})}
+  else wire(peer.connect(room,{reliable:true}));
+ });
+ peer.on("error",e=>{status(e.type=="peer-unavailable"?"Бөлме табылмады. Досыңнан жаңа сілтеме сұра.":"Байланыс қатесі. Бетті жаңарт.");$("start").disabled=false});
+};
+$("share").onclick=()=>navigator.clipboard.writeText($("link").value).then(()=>status("Сілтеме көшірілді"),()=>{$("link").select();status("Сілтемені қолмен көшір")});
+$("again").onclick=()=>{reset();send({t:"again"})};
+$("chat").onsubmit=e=>{e.preventDefault();const t=$("text").value.trim();if(!t||!conn||!conn.open)return;send({t:"chat",text:t});say(me,t);$("text").value=""};
+</script>
+</body>
+</html>
